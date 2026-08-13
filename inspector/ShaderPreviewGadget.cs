@@ -2,8 +2,11 @@
 using DamirLut.ShaderPreview.Renderers.GL;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using YoYoStudio.Core.Utils;
+using YoYoStudio.Graphics;
 using YoYoStudio.GUI;
+using YoYoStudio.GUI.Gadgets;
 using YoYoStudio.Inspector;
 using YoYoStudio.Resources;
 
@@ -18,11 +21,15 @@ namespace DamirLut.ShaderPreview.Inspector;
 /// </summary>
 public sealed class ShaderPreviewGadget : GUIBase, IInspectorPreviewGadget
 {
-    private const float PreviewHeight = 150f;
+    private const float PreviewHeight = 240f;
+    private const float MaxUniformHeight = 300f;
+    private const float DefaultUniformHeight = 180f;
 
     private static readonly List<ShaderPreviewGadget> s_liveGadgets = new();
 
+    private readonly StackPanel m_stack;
     private readonly ShaderPreviewPanel m_previewPanel;
+    private readonly UniformInspectorPanel m_uniformPanel;
     private IShaderRender m_renderer;
     private GMShader m_shader;
 
@@ -32,17 +39,32 @@ public sealed class ShaderPreviewGadget : GUIBase, IInspectorPreviewGadget
     {
         UseRenderTarget = false;
 
-        Height = GUIMeasurement.DpiPixels(PreviewHeight);
-
         m_previewPanel = new ShaderPreviewPanel
         {
-            Left = GUIMeasurement.DpiPixels(0f),
-            Top = GUIMeasurement.DpiPixels(0f),
-            Right = GUIMeasurement.DpiPixels(0f),
             Height = GUIMeasurement.DpiPixels(PreviewHeight)
         };
 
-        AddChildGadget(m_previewPanel, -1);
+        m_uniformPanel = new UniformInspectorPanel
+        {
+            Height = GUIMeasurement.DpiPixels(DefaultUniformHeight)
+        };
+        m_uniformPanel.UniformChanged += HandleUniformChanged;
+
+        m_stack = new StackPanel
+        {
+            StackOrder = eStackOrder.TopToBottom,
+            ResizeMode = eStackPanelResizeMode.None,
+            Left = GUIMeasurement.DpiPixels(0f),
+            Top = GUIMeasurement.DpiPixels(0f),
+            Right = GUIMeasurement.DpiPixels(0f),
+            Bottom = GUIMeasurement.DpiPixels(0f)
+        };
+        m_stack.AddChildGadget(m_previewPanel, -1);
+        m_stack.AddChildGadget(m_uniformPanel, -1);
+
+        Height = GUIMeasurement.DpiPixels(PreviewHeight + DefaultUniformHeight);
+
+        AddChildGadget(m_stack, -1);
 
         s_liveGadgets.Add(this);
         utils.Logger.Info("ShaderPreviewGadget created.");
@@ -76,6 +98,7 @@ public sealed class ShaderPreviewGadget : GUIBase, IInspectorPreviewGadget
             var parsed = GameMakerShaderParser.Parse(m_shader);
             utils.Logger.Info($"Recompiling on save: {parsed.Uniforms.Count} uniforms, {parsed.Samples.Count} samplers.");
             m_renderer.SetSource(parsed.VertexSource, parsed.FragmentSource);
+            PopulateUniformPanel(parsed);
         }
         catch (Exception ex)
         {
@@ -117,6 +140,7 @@ public sealed class ShaderPreviewGadget : GUIBase, IInspectorPreviewGadget
             var parsed = GameMakerShaderParser.Parse(m_shader);
             utils.Logger.Info($"Parsed shader: {parsed.Uniforms.Count} uniforms, {parsed.Samples.Count} samplers.");
             renderer.SetSource(parsed.VertexSource, parsed.FragmentSource);
+            PopulateUniformPanel(parsed);
         }
         catch (Exception ex)
         {
@@ -127,8 +151,84 @@ public sealed class ShaderPreviewGadget : GUIBase, IInspectorPreviewGadget
         return renderer;
     }
 
+    private void PopulateUniformPanel(ShaderParseResult parsed)
+    {
+        m_uniformPanel.Populate(m_shader?.name ?? string.Empty, parsed.Uniforms.Concat(parsed.Samples));
+        UpdateUniformHeight();
+    }
+
+    private void UpdateUniformHeight()
+    {
+        float content = m_uniformPanel.ContentHeight;
+        float height = Math.Min(content, MaxUniformHeight);
+        m_uniformPanel.Height = GUIMeasurement.DpiPixels(height);
+        Height = GUIMeasurement.DpiPixels(PreviewHeight + height);
+        DirtyLayout();
+    }
+
+    private void HandleUniformChanged(ShaderUniform uniform, object value)
+    {
+        if (m_renderer == null)
+        {
+            return;
+        }
+
+        try
+        {
+            switch (uniform.Kind)
+            {
+                case ShaderUniformKind.Float:
+                case ShaderUniformKind.Vec2:
+                case ShaderUniformKind.Vec3:
+                case ShaderUniformKind.Vec4:
+                    if (value is float[] floats)
+                    {
+                        m_renderer.SetUniformFloat(uniform.Name, floats);
+                    }
+                    break;
+
+                case ShaderUniformKind.Int:
+                case ShaderUniformKind.IVec2:
+                case ShaderUniformKind.IVec3:
+                case ShaderUniformKind.IVec4:
+                case ShaderUniformKind.Bool:
+                case ShaderUniformKind.BVec2:
+                case ShaderUniformKind.BVec3:
+                case ShaderUniformKind.BVec4:
+                    if (value is int[] ints)
+                    {
+                        m_renderer.SetUniformInt(uniform.Name, ints);
+                    }
+                    else if (value is bool b)
+                    {
+                        m_renderer.SetUniformInt(uniform.Name, new int[] { b ? 1 : 0 });
+                    }
+                    break;
+
+                case ShaderUniformKind.Sampler2D:
+                case ShaderUniformKind.SamplerCube:
+                    if (value is ResourceBase resource)
+                    {
+                        TextureRef texture = Widgets.SamplerWidget.TryGetTexture(resource);
+                        if (texture != null)
+                        {
+                            m_previewPanel.SetSamplerTexture(uniform.Name, texture);
+                        }
+                    }
+                    break;
+            }
+
+            m_previewPanel.RequireRender = true;
+        }
+        catch (Exception ex)
+        {
+            utils.Logger.Info("ShaderPreviewGadget uniform update failed: " + ex.Message);
+        }
+    }
+
     public override void Destroy()
     {
+        m_uniformPanel.UniformChanged -= HandleUniformChanged;
         s_liveGadgets.Remove(this);
         base.Destroy();
     }
