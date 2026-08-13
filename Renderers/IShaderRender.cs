@@ -15,6 +15,15 @@ public interface IShaderRender : IDisposable
 
     int Height { get; }
 
+    /// <summary>Queue a float/vec/matrix uniform value (components match the GLSL type).</summary>
+    void SetUniformFloat(string name, float[] values);
+
+    /// <summary>Queue an int/ivec/bool uniform value (components match the GLSL type).</summary>
+    void SetUniformInt(string name, int[] values);
+
+    /// <summary>Upload raw RGBA pixels for a sampler uniform.</summary>
+    void SetSamplerTexture(string name, byte[] rgba, int width, int height);
+
     /// <summary>
     /// Sync method. Called on the IDE render thread: renders the current frame
     /// (if dirty) and copies the latest pixels into <paramref name="argb"/>.

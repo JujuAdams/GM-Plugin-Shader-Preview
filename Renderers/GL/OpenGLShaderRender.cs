@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace DamirLut.ShaderPreview.Renderers.GL;
@@ -31,7 +32,23 @@ public sealed class OpenGLShaderRender : IShaderRender
     private uint m_baseTexture;
     private bool m_baseTextureReady;
 
+    private float[] m_vertexColour = { 1f, 1f, 1f, 1f };
+
+    private readonly Dictionary<string, float[]> m_pendingFloats = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int[]> m_pendingInts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SamplerData> m_pendingSamplers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, uint> m_samplerTextures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> m_samplerUnits = new(StringComparer.Ordinal);
+    private int m_nextSamplerUnit = 1;
+
     private bool m_disposed;
+
+    private struct SamplerData
+    {
+        public byte[] Rgba;
+        public int Width;
+        public int Height;
+    }
 
     public int Width => m_width;
 
@@ -65,6 +82,43 @@ public sealed class OpenGLShaderRender : IShaderRender
         m_width = width;
         m_height = height;
         m_fboReady = false;
+    }
+
+    public void SetUniformFloat(string name, float[] values)
+    {
+        if (values == null || values.Length == 0)
+        {
+            return;
+        }
+
+        if (name == "v_vColour")
+        {
+            if (values.Length >= 4)
+            {
+                m_vertexColour = new float[] { values[0], values[1], values[2], values[3] };
+            }
+            return;
+        }
+
+        m_pendingFloats[name] = values;
+    }
+
+    public void SetUniformInt(string name, int[] values)
+    {
+        if (values == null || values.Length == 0)
+        {
+            return;
+        }
+        m_pendingInts[name] = values;
+    }
+
+    public void SetSamplerTexture(string name, byte[] rgba, int width, int height)
+    {
+        if (rgba == null || width <= 0 || height <= 0)
+        {
+            return;
+        }
+        m_pendingSamplers[name] = new SamplerData { Rgba = rgba, Width = width, Height = height };
     }
 
     public bool ReadFrame(byte[] argb, double timeSeconds)
@@ -106,7 +160,6 @@ public sealed class OpenGLShaderRender : IShaderRender
             }
 
             EnsureFramebuffer();
-            EnsureBaseTexture();
 
             OpenGL.glBindFramebuffer(OpenGL.GL_FRAMEBUFFER, m_fbo);
             OpenGL.glViewport(0, 0, m_width, m_height);
@@ -115,7 +168,7 @@ public sealed class OpenGLShaderRender : IShaderRender
             OpenGL.glDisable(OpenGL.GL_CULL_FACE);
             OpenGL.glEnable(OpenGL.GL_BLEND);
             OpenGL.glBlendFunc(OpenGL.GL_SRC_ALPHA, OpenGL.GL_ONE_MINUS_SRC_ALPHA);
-            OpenGL.glClearColor(0f, 0f, 0f, 1f);
+            OpenGL.glClearColor(0f, 0f, 0f, 0f);
             OpenGL.glClear(OpenGL.GL_COLOR_BUFFER_BIT);
 
             m_program.SetMatrices(BuildPreviewMatrices(m_width, m_height));
@@ -125,16 +178,40 @@ public sealed class OpenGLShaderRender : IShaderRender
             m_program.SetUniform1i("gm_AlphaTestEnabled", 0);
             m_program.SetUniform4f("gm_AmbientColour", 1f, 1f, 1f, 1f);
             m_program.SetUniform4f("gm_FogColour", 0f, 0f, 0f, 0f);
-            m_program.SetUniform1f("u_time", (float)timeSeconds);
-
-            if (m_program.HasUniform("gm_BaseTexture"))
+            if (!m_pendingFloats.ContainsKey("u_time"))
             {
+                m_program.SetUniform1f("u_time", (float)timeSeconds);
+            }
+
+            if (!m_pendingFloats.ContainsKey("u_resolution") && m_program.HasUniform("u_resolution"))
+            {
+                m_program.SetUniformFloats("u_resolution", new float[] { m_width, m_height });
+            }
+            if (!m_pendingFloats.ContainsKey("iResolution") && m_program.HasUniform("iResolution"))
+            {
+                m_program.SetUniformFloats("iResolution", new float[] { m_width, m_height });
+            }
+            if (!m_pendingFloats.ContainsKey("resolution") && m_program.HasUniform("resolution"))
+            {
+                m_program.SetUniformFloats("resolution", new float[] { m_width, m_height });
+            }
+            if (!m_pendingFloats.ContainsKey("texel") && m_program.HasUniform("texel"))
+            {
+                m_program.SetUniformFloats("texel", new float[] { 1f / m_width, 1f / m_height });
+            }
+
+            ApplyPendingUniforms();
+
+            if (m_program.HasUniform("gm_BaseTexture") && !m_samplerTextures.ContainsKey("gm_BaseTexture"))
+            {
+                EnsureBaseTexture();
                 OpenGL.glActiveTexture(OpenGL.GL_TEXTURE0);
                 OpenGL.glBindTexture(OpenGL.GL_TEXTURE_2D, m_baseTexture);
                 m_program.SetUniform1i("gm_BaseTexture", 0);
             }
 
-            m_program.DrawQuad(0f, 0f, m_width, m_height, 0f, 0f, 1f, 1f);
+            m_program.DrawQuad(0f, 0f, m_width, m_height, 0f, 0f, 1f, 1f,
+                m_vertexColour[0], m_vertexColour[1], m_vertexColour[2], m_vertexColour[3]);
 
             ReadPixels(argb);
 
@@ -153,6 +230,97 @@ public sealed class OpenGLShaderRender : IShaderRender
                 m_context.ReleaseCurrent();
             }
         }
+    }
+
+    private void ApplyPendingUniforms()
+    {
+        foreach (KeyValuePair<string, float[]> kv in m_pendingFloats)
+        {
+            m_program.SetUniformFloats(kv.Key, kv.Value);
+        }
+
+        foreach (KeyValuePair<string, int[]> kv in m_pendingInts)
+        {
+            m_program.SetUniformInts(kv.Key, kv.Value);
+        }
+
+        if (m_pendingSamplers.Count > 0)
+        {
+            foreach (KeyValuePair<string, SamplerData> kv in m_pendingSamplers)
+            {
+                UploadSamplerTexture(kv.Key, kv.Value);
+                if (!m_samplerUnits.ContainsKey(kv.Key))
+                {
+                    m_samplerUnits[kv.Key] = m_nextSamplerUnit++;
+                }
+            }
+            m_pendingSamplers.Clear();
+        }
+
+        BindSamplers();
+    }
+
+    private void UploadSamplerTexture(string name, SamplerData data)
+    {
+        if (!m_samplerTextures.TryGetValue(name, out uint texture))
+        {
+            uint[] t = new uint[1];
+            OpenGL.glGenTextures(1, t);
+            texture = t[0];
+            m_samplerTextures[name] = texture;
+
+            OpenGL.glBindTexture(OpenGL.GL_TEXTURE_2D, texture);
+            OpenGL.glTexParameteri(OpenGL.GL_TEXTURE_2D, OpenGL.GL_TEXTURE_MIN_FILTER, OpenGL.GL_NEAREST);
+            OpenGL.glTexParameteri(OpenGL.GL_TEXTURE_2D, OpenGL.GL_TEXTURE_MAG_FILTER, OpenGL.GL_NEAREST);
+            OpenGL.glTexParameteri(OpenGL.GL_TEXTURE_2D, OpenGL.GL_TEXTURE_WRAP_S, OpenGL.GL_CLAMP_TO_EDGE);
+            OpenGL.glTexParameteri(OpenGL.GL_TEXTURE_2D, OpenGL.GL_TEXTURE_WRAP_T, OpenGL.GL_CLAMP_TO_EDGE);
+        }
+        else
+        {
+            OpenGL.glBindTexture(OpenGL.GL_TEXTURE_2D, texture);
+        }
+
+        IntPtr ptr = Marshal.AllocHGlobal(data.Rgba.Length);
+        try
+        {
+            Marshal.Copy(data.Rgba, 0, ptr, data.Rgba.Length);
+            if (OpenGL.glTexSubImage2D != null && data.Width == m_width)
+            {
+                OpenGL.glTexSubImage2D(OpenGL.GL_TEXTURE_2D, 0, 0, 0, data.Width, data.Height,
+                    OpenGL.GL_RGBA, OpenGL.GL_UNSIGNED_BYTE, ptr);
+            }
+            else
+            {
+                OpenGL.glTexImage2D(OpenGL.GL_TEXTURE_2D, 0, OpenGL.GL_RGBA8, data.Width, data.Height, 0,
+                    OpenGL.GL_RGBA, OpenGL.GL_UNSIGNED_BYTE, ptr);
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(ptr);
+        }
+
+        OpenGL.glBindTexture(OpenGL.GL_TEXTURE_2D, 0);
+    }
+
+    private void BindSamplers()
+    {
+        if (m_samplerTextures.Count == 0)
+        {
+            return;
+        }
+
+        foreach (KeyValuePair<string, uint> kv in m_samplerTextures)
+        {
+            if (!m_samplerUnits.TryGetValue(kv.Key, out int unit))
+            {
+                continue;
+            }
+            OpenGL.glActiveTexture(OpenGL.GL_TEXTURE0 + unit);
+            OpenGL.glBindTexture(OpenGL.GL_TEXTURE_2D, kv.Value);
+            m_program.SetUniformInts(kv.Key, new int[] { unit });
+        }
+        OpenGL.glActiveTexture(OpenGL.GL_TEXTURE0);
     }
 
     private void CompilePending()
@@ -232,13 +400,21 @@ public sealed class OpenGLShaderRender : IShaderRender
             m_baseTexture = t[0];
         }
 
-        const int size = 8;
+        // Subtle low-contrast test pattern: a smooth diagonal gradient with a
+        // faint grid, so shaders that sample gm_BaseTexture show useful detail
+        // without an ugly high-contrast checkerboard.
+        const int size = 64;
         byte[] pixels = new byte[size * size * 4];
         for (int y = 0; y < size; y++)
         {
             for (int x = 0; x < size; x++)
             {
-                byte v = (byte)(((x / 4) + (y / 4)) % 2 == 0 ? 255 : 200);
+                float t = (x + y) / (float)(2 * size);
+                byte v = (byte)(30 + (int)(t * 100));
+                if (x % 8 == 0 || y % 8 == 0)
+                {
+                    v = (byte)Math.Min(255, v + 12);
+                }
                 int i = (y * size + x) * 4;
                 pixels[i] = v;
                 pixels[i + 1] = v;
@@ -333,6 +509,16 @@ public sealed class OpenGLShaderRender : IShaderRender
         {
             m_program?.Dispose();
             m_program = null;
+
+            if (m_samplerTextures.Count > 0)
+            {
+                foreach (KeyValuePair<string, uint> kv in m_samplerTextures)
+                {
+                    OpenGL.glDeleteTextures(1, new uint[] { kv.Value });
+                }
+                m_samplerTextures.Clear();
+                m_samplerUnits.Clear();
+            }
 
             if (m_fbo != 0)
             {

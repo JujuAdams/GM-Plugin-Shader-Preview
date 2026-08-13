@@ -22,6 +22,7 @@ internal sealed class ShaderProgram : IDisposable
     private bool m_disposed;
 
     private readonly Dictionary<string, int> m_uniformCache = new(StringComparer.Ordinal);
+    private Dictionary<string, int> m_uniformTypes;
 
     public uint Program => m_program;
 
@@ -137,6 +138,111 @@ internal sealed class ShaderProgram : IDisposable
         if (loc >= 0) OpenGL.glUniform1i(loc, v0);
     }
 
+    public void SetUniformFloats(string name, float[] v)
+    {
+        if (v == null) return;
+        int loc = GetUniformLocation(name);
+        if (loc < 0) return;
+
+        switch (GetUniformType(name))
+        {
+            case OpenGL.GL_FLOAT_MAT4:
+                if (v.Length >= 16) { OpenGL.glUniformMatrix4fv(loc, 1, false, v); return; }
+                break;
+            case OpenGL.GL_FLOAT_MAT3:
+                if (v.Length >= 9) { OpenGL.glUniformMatrix3fv(loc, 1, false, v); return; }
+                break;
+            case OpenGL.GL_FLOAT_MAT2:
+                if (v.Length >= 4) { OpenGL.glUniformMatrix2fv(loc, 1, false, v); return; }
+                break;
+            case OpenGL.GL_FLOAT_VEC4:
+                if (v.Length >= 4) { OpenGL.glUniform4f(loc, v[0], v[1], v[2], v[3]); return; }
+                break;
+            case OpenGL.GL_FLOAT_VEC3:
+                if (v.Length >= 3) { OpenGL.glUniform3f(loc, v[0], v[1], v[2]); return; }
+                break;
+            case OpenGL.GL_FLOAT_VEC2:
+                if (v.Length >= 2) { OpenGL.glUniform2f(loc, v[0], v[1]); return; }
+                break;
+            default:
+                if (v.Length >= 1) { OpenGL.glUniform1f(loc, v[0]); return; }
+                break;
+        }
+    }
+
+    public void SetUniformInts(string name, int[] v)
+    {
+        if (v == null) return;
+        int loc = GetUniformLocation(name);
+        if (loc < 0) return;
+
+        switch (GetUniformType(name))
+        {
+            case OpenGL.GL_INT_VEC4:
+            case OpenGL.GL_BOOL_VEC4:
+                if (v.Length >= 4) { OpenGL.glUniform4i(loc, v[0], v[1], v[2], v[3]); return; }
+                break;
+            case OpenGL.GL_INT_VEC3:
+            case OpenGL.GL_BOOL_VEC3:
+                if (v.Length >= 3) { OpenGL.glUniform3i(loc, v[0], v[1], v[2]); return; }
+                break;
+            case OpenGL.GL_INT_VEC2:
+            case OpenGL.GL_BOOL_VEC2:
+                if (v.Length >= 2) { OpenGL.glUniform2i(loc, v[0], v[1]); return; }
+                break;
+            default:
+                if (v.Length >= 1) { OpenGL.glUniform1i(loc, v[0]); return; }
+                break;
+        }
+    }
+
+    private int GetUniformType(string name)
+    {
+        if (m_uniformTypes == null)
+        {
+            m_uniformTypes = new Dictionary<string, int>(StringComparer.Ordinal);
+            LoadUniformTypes();
+        }
+        return m_uniformTypes.TryGetValue(name, out int type) ? type : OpenGL.GL_FLOAT;
+    }
+
+    private void LoadUniformTypes()
+    {
+        if (OpenGL.glGetActiveUniform == null)
+        {
+            return;
+        }
+
+        int[] count = new int[1];
+        OpenGL.glGetProgramiv(m_program, OpenGL.GL_ACTIVE_UNIFORMS, count);
+
+        const int bufSize = 256;
+        for (uint i = 0; i < (uint)count[0]; i++)
+        {
+            IntPtr buffer = Marshal.AllocCoTaskMem(bufSize);
+            try
+            {
+                OpenGL.glGetActiveUniform(m_program, i, bufSize, out int length, out int size, out int type, buffer);
+                byte[] bytes = new byte[length];
+                Marshal.Copy(buffer, bytes, 0, length);
+                string name = Encoding.UTF8.GetString(bytes);
+                int idx = name.IndexOf('[');
+                if (idx >= 0)
+                {
+                    name = name.Substring(0, idx);
+                }
+                m_uniformTypes[name] = type;
+            }
+            catch
+            {
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(buffer);
+            }
+        }
+    }
+
     public void SetUniformMatrix4fv(string name, float[] matrix)
     {
         int loc = GetUniformLocation(name);
@@ -153,18 +259,19 @@ internal sealed class ShaderProgram : IDisposable
         }
     }
 
-    public void DrawQuad(float left, float top, float right, float bottom, float u0, float v0, float u1, float v1)
+    public void DrawQuad(float left, float top, float right, float bottom, float u0, float v0, float u1, float v1,
+        float cr = 1f, float cg = 1f, float cb = 1f, float ca = 1f)
     {
         EnsureGeometry();
 
         float[] verts =
         {
-            left, top, 0f, 1f, 1f, 1f, 1f, u0, v0,
-            right, top, 0f, 1f, 1f, 1f, 1f, u1, v0,
-            right, bottom, 0f, 1f, 1f, 1f, 1f, u1, v1,
-            left, top, 0f, 1f, 1f, 1f, 1f, u0, v0,
-            right, bottom, 0f, 1f, 1f, 1f, 1f, u1, v1,
-            left, bottom, 0f, 1f, 1f, 1f, 1f, u0, v1,
+            left, top, 0f, cr, cg, cb, ca, u0, v0,
+            right, top, 0f, cr, cg, cb, ca, u1, v0,
+            right, bottom, 0f, cr, cg, cb, ca, u1, v1,
+            left, top, 0f, cr, cg, cb, ca, u0, v0,
+            right, bottom, 0f, cr, cg, cb, ca, u1, v1,
+            left, bottom, 0f, cr, cg, cb, ca, u0, v1,
         };
 
         OpenGL.glBindVertexArray(m_vao);

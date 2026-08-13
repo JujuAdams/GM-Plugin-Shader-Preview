@@ -59,9 +59,19 @@ internal static class OpenGL
         LoadCore(ref glGetUniformLocation, "glGetUniformLocation");
 
         LoadCore(ref glUniform1f, "glUniform1f");
+        LoadCore(ref glUniform2f, "glUniform2f");
+        LoadCore(ref glUniform3f, "glUniform3f");
         LoadCore(ref glUniform4f, "glUniform4f");
         LoadCore(ref glUniform1i, "glUniform1i");
+        LoadCore(ref glUniform2i, "glUniform2i");
+        LoadCore(ref glUniform3i, "glUniform3i");
+        LoadCore(ref glUniform4i, "glUniform4i");
+        LoadCore(ref glUniformMatrix2fv, "glUniformMatrix2fv");
+        LoadCore(ref glUniformMatrix3fv, "glUniformMatrix3fv");
         LoadCore(ref glUniformMatrix4fv, "glUniformMatrix4fv");
+
+        LoadCore(ref glGetActiveUniform, "glGetActiveUniform");
+        LoadCore(ref glTexSubImage2D, "glTexSubImage2D");
 
         LoadCore(ref glGenVertexArrays, "glGenVertexArrays");
         LoadCore(ref glBindVertexArray, "glBindVertexArray");
@@ -118,8 +128,29 @@ internal static class OpenGL
     public const int GL_TEXTURE_2D = 0x0DE1;
     public const int GL_TEXTURE_MAG_FILTER = 0x2800;
     public const int GL_TEXTURE_MIN_FILTER = 0x2801;
+    public const int GL_TEXTURE_WRAP_S = 0x2802;
+    public const int GL_TEXTURE_WRAP_T = 0x2803;
     public const int GL_LINEAR = 0x2601;
     public const int GL_NEAREST = 0x2600;
+    public const int GL_CLAMP_TO_EDGE = 0x812F;
+
+    public const int GL_ACTIVE_UNIFORMS = 0x8B86;
+    public const int GL_INT = 0x1404;
+    public const int GL_FLOAT_VEC2 = 0x8B50;
+    public const int GL_FLOAT_VEC3 = 0x8B51;
+    public const int GL_FLOAT_VEC4 = 0x8B52;
+    public const int GL_INT_VEC2 = 0x8B53;
+    public const int GL_INT_VEC3 = 0x8B54;
+    public const int GL_INT_VEC4 = 0x8B55;
+    public const int GL_BOOL = 0x8B56;
+    public const int GL_BOOL_VEC2 = 0x8B57;
+    public const int GL_BOOL_VEC3 = 0x8B58;
+    public const int GL_BOOL_VEC4 = 0x8B59;
+    public const int GL_FLOAT_MAT2 = 0x8B5A;
+    public const int GL_FLOAT_MAT3 = 0x8B5B;
+    public const int GL_FLOAT_MAT4 = 0x8B5C;
+    public const int GL_SAMPLER_2D = 0x8B5E;
+    public const int GL_SAMPLER_CUBE = 0x8B60;
 
     public const int GL_RGBA = 0x1908;
     public const int GL_RGBA8 = 0x8058;
@@ -170,9 +201,18 @@ internal static class OpenGL
     public static glGetUniformLocation glGetUniformLocation;
 
     public static glUniform1f glUniform1f;
+    public static glUniform2f glUniform2f;
+    public static glUniform3f glUniform3f;
     public static glUniform4f glUniform4f;
     public static glUniform1i glUniform1i;
+    public static glUniform2i glUniform2i;
+    public static glUniform3i glUniform3i;
+    public static glUniform4i glUniform4i;
+    public static glUniformMatrix2fv glUniformMatrix2fv;
+    public static glUniformMatrix3fv glUniformMatrix3fv;
     public static glUniformMatrix4fv glUniformMatrix4fv;
+    public static glGetActiveUniform glGetActiveUniform;
+    public static glTexSubImage2D glTexSubImage2D;
 
     public static glGenVertexArrays glGenVertexArrays;
     public static glBindVertexArray glBindVertexArray;
@@ -281,9 +321,18 @@ internal delegate void glBindAttribLocation(uint program, uint index, [MarshalAs
 internal delegate int glGetUniformLocation(uint program, [MarshalAs(UnmanagedType.LPStr)] string name);
 
 internal delegate void glUniform1f(int location, float v0);
+internal delegate void glUniform2f(int location, float v0, float v1);
+internal delegate void glUniform3f(int location, float v0, float v1, float v2);
 internal delegate void glUniform4f(int location, float v0, float v1, float v2, float v3);
 internal delegate void glUniform1i(int location, int v0);
+internal delegate void glUniform2i(int location, int v0, int v1);
+internal delegate void glUniform3i(int location, int v0, int v1, int v2);
+internal delegate void glUniform4i(int location, int v0, int v1, int v2, int v3);
+internal delegate void glUniformMatrix2fv(int location, int count, bool transpose, float[] value);
+internal delegate void glUniformMatrix3fv(int location, int count, bool transpose, float[] value);
 internal delegate void glUniformMatrix4fv(int location, int count, bool transpose, float[] value);
+internal delegate void glGetActiveUniform(uint program, uint index, int bufSize, out int length, out int size, out int type, IntPtr name);
+internal delegate void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntPtr pixels);
 
 internal delegate void glGenVertexArrays(int count, uint[] arrays);
 internal delegate void glBindVertexArray(uint array);
