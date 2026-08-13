@@ -1,0 +1,30 @@
+{
+  "name": "ShaderPreview",
+  "bundle_version": "0.0.1",
+  "bundle_description": "Shader Preview plugin — compile and preview GLSL shaders with live uniform editing inside the GameMaker IDE.",
+  "required": false,
+  "feature_flag": null,
+  "plugins": [
+    {
+      "plugin_name": "ShaderPreview",
+      "localised_name": "Shader Preview",
+      "plugin_version": "0.0.1",
+      "type": "System",
+      "plugin_data": null,
+      "description": "Opens a shader preview window with live uniform inspector and direct OpenGL rendering (no mojoshader dependency).",
+      "required_assemblies": [
+        {
+          "assembly_name": "ShaderPreview",
+          "version": "0.0.1",
+          "path": "ShaderPreview.dll",
+          "checksum": null
+        }
+      ],
+      "dependencies": [
+        { "dependency_name": "Graphics", "version": "2026.0.16" },
+        { "dependency_name": "ShaderEditor", "version": "2026.0.16" }
+      ]
+    }
+  ],
+  "author": "DamirLut"
+}

@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>ShaderPreview</AssemblyName>
+    <RootNamespace>DamirLut.ShaderPreview</RootNamespace>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <GMDir Condition="'$(GMDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\GameMaker Studio 2</GMDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="dist\**" />
+    <EmbeddedResource Remove="dist\**" />
+    <None Remove="dist\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove=".gitignore" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="IDE"><HintPath>$(GMDir)/IDE.dll</HintPath></Reference>
+    <Reference Include="CorePlugins"><HintPath>$(GMDir)/CorePlugins.dll</HintPath></Reference>
+    <Reference Include="Utils"><HintPath>$(GMDir)/Utils.dll</HintPath></Reference>
+    <Reference Include="CoreResources"><HintPath>$(GMDir)/CoreResources.dll</HintPath></Reference>
+    <Reference Include="Graphics"><HintPath>$(GMDir)/Graphics.dll</HintPath></Reference>
+    <Reference Include="GMSCLibrary"><HintPath>$(GMDir)/GMSCLibrary.dll</HintPath></Reference>
+    <Reference Include="OSCore"><HintPath>$(GMDir)/OSCore.dll</HintPath></Reference>
+    <Reference Include="SDL2-CS"><HintPath>$(GMDir)/SDL2-CS.dll</HintPath></Reference>
+  </ItemGroup>
+
+  <PropertyGroup>
+    <DistDir>$(MSBuildProjectDirectory)/dist</DistDir>
+    <ManifestTemplate>$(MSBuildProjectDirectory)/ShaderPreview.gmplugin</ManifestTemplate>
+    <SignerCommand Condition="'$(SignerCommand)' == ''">gmpluginsigner</SignerCommand>
+    <GMPluginsDir Condition="'$(GMPluginsDir)' == ''">C:\ProgramData\GameMakerStudio2-LTS2026\Plugins\shader-preview-dev</GMPluginsDir>
+    <GmPluginKey Condition="'$(GmPluginKey)' == ''">$(MSBuildProjectDirectory)/key.pem</GmPluginKey>
+  </PropertyGroup>
+
+  <Target Name="SignGmPlugin" AfterTargets="Build">
+    <RemoveDir Directories="$(DistDir)" />
+    <MakeDir Directories="$(DistDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DistDir)" />
+    <Exec Command="&quot;$(SignerCommand)&quot; --manifest &quot;$(ManifestTemplate)&quot; --dll &quot;$(DistDir)/$(TargetName).dll&quot; --out &quot;$(DistDir)/$(TargetName).gmplugin&quot; --key &quot;$(GmPluginKey)&quot;" />
+  </Target>
+
+  <Target Name="DeployToGameMaker" AfterTargets="SignGmPlugin">
+    <MakeDir Directories="$(GMPluginsDir)" />
+    <ItemGroup>
+      <DistFiles Include="$(DistDir)\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DistFiles)" DestinationFolder="$(GMPluginsDir)" ContinueOnError="WarnAndContinue" />
+    <Message Importance="high" Text="Deployed to $(GMPluginsDir)" />
+  </Target>
+</Project>

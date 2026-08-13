@@ -1,0 +1,231 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace DamirLut.ShaderPreview.Renderers.GL;
+
+/// <summary>
+/// Wraps a compiled+linked GLSL program with a cached fullscreen quad and
+/// helpers for setting uniforms. Uses GM-style attribute locations.
+/// </summary>
+internal sealed class ShaderProgram : IDisposable
+{
+    private const uint ATTR_POSITION = 0;
+    private const uint ATTR_COLOUR = 1;
+    private const uint ATTR_TEXCOORD = 2;
+
+    private readonly uint m_program;
+    private uint m_vao;
+    private uint m_vbo;
+    private bool m_geometryReady;
+    private bool m_disposed;
+
+    private readonly Dictionary<string, int> m_uniformCache = new(StringComparer.Ordinal);
+
+    public uint Program => m_program;
+
+    private ShaderProgram(uint program)
+    {
+        m_program = program;
+    }
+
+    public static ShaderProgram Compile(string vertexSource, string fragmentSource, string name)
+    {
+        uint vs = CompileStage(OpenGL.GL_VERTEX_SHADER, vertexSource, name + " vertex");
+        uint fs = CompileStage(OpenGL.GL_FRAGMENT_SHADER, fragmentSource, name + " fragment");
+
+        uint program = OpenGL.glCreateProgram();
+        OpenGL.glAttachShader(program, vs);
+        OpenGL.glAttachShader(program, fs);
+
+        OpenGL.glBindAttribLocation(program, ATTR_POSITION, "in_Position");
+        OpenGL.glBindAttribLocation(program, ATTR_COLOUR, "in_Colour");
+        OpenGL.glBindAttribLocation(program, ATTR_TEXCOORD, "in_TextureCoord");
+
+        OpenGL.glLinkProgram(program);
+
+        int[] status = new int[1];
+        OpenGL.glGetProgramiv(program, OpenGL.GL_LINK_STATUS, status);
+        string log = OpenGL.GetProgramInfoLog(program);
+        if (status[0] == OpenGL.GL_FALSE)
+        {
+            OpenGL.glDeleteProgram(program);
+            OpenGL.glDeleteShader(vs);
+            OpenGL.glDeleteShader(fs);
+            throw new InvalidOperationException("Link failed (" + name + "):\n" + log);
+        }
+
+        OpenGL.glDetachShader(program, vs);
+        OpenGL.glDetachShader(program, fs);
+        OpenGL.glDeleteShader(vs);
+        OpenGL.glDeleteShader(fs);
+
+        return new ShaderProgram(program);
+    }
+
+    private static uint CompileStage(int type, string source, string label)
+    {
+        uint shader = OpenGL.glCreateShader(type);
+
+        IntPtr srcPtr = Marshal.StringToCoTaskMemUTF8(source);
+        IntPtr srcPtrArr = Marshal.AllocCoTaskMem(IntPtr.Size);
+        Marshal.WriteIntPtr(srcPtrArr, srcPtr);
+        int[] lengths = { Encoding.UTF8.GetByteCount(source) };
+
+        try
+        {
+            OpenGL.glShaderSource(shader, 1, srcPtrArr, lengths);
+            OpenGL.glCompileShader(shader);
+
+            int[] status = new int[1];
+            OpenGL.glGetShaderiv(shader, OpenGL.GL_COMPILE_STATUS, status);
+            string log = OpenGL.GetShaderInfoLog(shader);
+            if (status[0] == OpenGL.GL_FALSE)
+            {
+                OpenGL.glDeleteShader(shader);
+                throw new InvalidOperationException("Compile failed (" + label + "):\n" + log);
+            }
+            return shader;
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(srcPtr);
+            Marshal.FreeCoTaskMem(srcPtrArr);
+        }
+    }
+
+    public void Use()
+    {
+        OpenGL.glUseProgram(m_program);
+    }
+
+    public int GetUniformLocation(string name)
+    {
+        if (m_uniformCache.TryGetValue(name, out int cached))
+        {
+            return cached;
+        }
+
+        int loc = OpenGL.glGetUniformLocation(m_program, name);
+        if (loc < 0 && !name.EndsWith("[0]", StringComparison.Ordinal))
+        {
+            loc = OpenGL.glGetUniformLocation(m_program, name + "[0]");
+        }
+
+        m_uniformCache[name] = loc;
+        return loc;
+    }
+
+    public bool HasUniform(string name) => GetUniformLocation(name) >= 0;
+
+    public void SetUniform1f(string name, float v0)
+    {
+        int loc = GetUniformLocation(name);
+        if (loc >= 0) OpenGL.glUniform1f(loc, v0);
+    }
+
+    public void SetUniform4f(string name, float v0, float v1, float v2, float v3)
+    {
+        int loc = GetUniformLocation(name);
+        if (loc >= 0) OpenGL.glUniform4f(loc, v0, v1, v2, v3);
+    }
+
+    public void SetUniform1i(string name, int v0)
+    {
+        int loc = GetUniformLocation(name);
+        if (loc >= 0) OpenGL.glUniform1i(loc, v0);
+    }
+
+    public void SetUniformMatrix4fv(string name, float[] matrix)
+    {
+        int loc = GetUniformLocation(name);
+        if (loc >= 0) OpenGL.glUniformMatrix4fv(loc, 1, false, matrix);
+    }
+
+    public void SetMatrices(float[] columnMajor)
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            float[] m = new float[16];
+            Array.Copy(columnMajor, i * 16, m, 0, 16);
+            SetUniformMatrix4fv("gm_Matrices[" + i + "]", m);
+        }
+    }
+
+    public void DrawQuad(float left, float top, float right, float bottom, float u0, float v0, float u1, float v1)
+    {
+        EnsureGeometry();
+
+        float[] verts =
+        {
+            left, top, 0f, 1f, 1f, 1f, 1f, u0, v0,
+            right, top, 0f, 1f, 1f, 1f, 1f, u1, v0,
+            right, bottom, 0f, 1f, 1f, 1f, 1f, u1, v1,
+            left, top, 0f, 1f, 1f, 1f, 1f, u0, v0,
+            right, bottom, 0f, 1f, 1f, 1f, 1f, u1, v1,
+            left, bottom, 0f, 1f, 1f, 1f, 1f, u0, v1,
+        };
+
+        OpenGL.glBindVertexArray(m_vao);
+        OpenGL.glBindBuffer(OpenGL.GL_ARRAY_BUFFER, m_vbo);
+
+        IntPtr dataPtr = Marshal.AllocHGlobal(verts.Length * sizeof(float));
+        try
+        {
+            Marshal.Copy(verts, 0, dataPtr, verts.Length);
+            OpenGL.glBufferData(OpenGL.GL_ARRAY_BUFFER, new IntPtr(verts.Length * sizeof(float)), dataPtr, OpenGL.GL_DYNAMIC_DRAW);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(dataPtr);
+        }
+
+        int stride = sizeof(float) * 9;
+        OpenGL.glEnableVertexAttribArray(ATTR_POSITION);
+        OpenGL.glVertexAttribPointer(ATTR_POSITION, 3, OpenGL.GL_FLOAT, false, stride, IntPtr.Zero);
+        OpenGL.glEnableVertexAttribArray(ATTR_COLOUR);
+        OpenGL.glVertexAttribPointer(ATTR_COLOUR, 4, OpenGL.GL_FLOAT, false, stride, new IntPtr(sizeof(float) * 3));
+        OpenGL.glEnableVertexAttribArray(ATTR_TEXCOORD);
+        OpenGL.glVertexAttribPointer(ATTR_TEXCOORD, 2, OpenGL.GL_FLOAT, false, stride, new IntPtr(sizeof(float) * 7));
+
+        OpenGL.glUseProgram(m_program);
+        OpenGL.glDrawArrays(OpenGL.GL_TRIANGLES, 0, 6);
+    }
+
+    private void EnsureGeometry()
+    {
+        if (m_geometryReady)
+        {
+            return;
+        }
+
+        uint[] vao = new uint[1];
+        uint[] vbo = new uint[1];
+        OpenGL.glGenVertexArrays(1, vao);
+        OpenGL.glGenBuffers(1, vbo);
+
+        m_vao = vao[0];
+        m_vbo = vbo[0];
+        m_geometryReady = true;
+    }
+
+    public void Dispose()
+    {
+        if (m_disposed)
+        {
+            return;
+        }
+        m_disposed = true;
+
+        if (OpenGL.IsContextCurrent)
+        {
+            if (m_geometryReady)
+            {
+                OpenGL.glDeleteBuffers(1, new uint[] { m_vbo });
+                OpenGL.glDeleteVertexArrays(1, new uint[] { m_vao });
+            }
+            OpenGL.glDeleteProgram(m_program);
+        }
+    }
+}

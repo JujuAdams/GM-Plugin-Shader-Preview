@@ -1,0 +1,7 @@
+.vs
+bin
+dist
+obj
+*.user
+*.suo
+key.pem
