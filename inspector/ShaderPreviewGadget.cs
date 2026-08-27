@@ -214,6 +214,11 @@ public sealed class ShaderPreviewGadget : GUIBase, IInspectorPreviewGadget
                         {
                             m_previewPanel.SetSamplerTexture(uniform.Name, texture);
                         }
+
+                        if (uniform.Name == "gm_BaseTexture")
+                        {
+                            m_previewPanel.SetBaseSprite(resource as GMSprite);
+                        }
                     }
                     break;
             }

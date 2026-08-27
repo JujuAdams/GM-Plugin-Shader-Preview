@@ -6,6 +6,7 @@ using YoYoStudio.Core.Utils;
 using YoYoStudio.GUI;
 using YoYoStudio.GUI.Gadgets;
 using YoYoStudio.Graphics;
+using YoYoStudio.Resources;
 
 namespace DamirLut.ShaderPreview.Inspector;
 
@@ -51,6 +52,14 @@ public sealed class ShaderPreviewPanel : GUIBase
     private readonly Dictionary<string, TextureRef> m_samplerSources = new(StringComparer.Ordinal);
     private readonly HashSet<string> m_dirtySamplers = new(StringComparer.Ordinal);
 
+    private GMSprite m_baseSprite;
+    private int m_displayFrame;
+    private float m_animHead;
+    private bool m_playing;
+    private bool m_frameUploadPending;
+    private SpritePlaybackControls m_playbackControls;
+    private SystemWeakEventRegistration<ProcessEvent> m_registration_PlaybackTick;
+
     public ShaderPreviewPanel()
     {
         UseRenderTarget = false;
@@ -62,6 +71,14 @@ public sealed class ShaderPreviewPanel : GUIBase
         OnMouseUp.DoEveryTime(HandleMouseUp);
         OnMouseLeftDoubleClick.DoEveryTime(HandleDoubleClick);
         OnMagnify.DoEveryTime(HandleMagnify);
+
+        // Frame navigation/animation toolbar, same layout as the sprite
+        // inspector preview. Anchored top-right by the layout itself.
+        m_playbackControls = new SpritePlaybackControls();
+        m_playbackControls.StepRequested += AdvanceFrame;
+        m_playbackControls.PlayToggled += TogglePlayback;
+        m_playbackControls.AttachTo(this);
+        m_playbackControls.SetEnabled(false);
     }
 
     public void SetRenderer(IShaderRender renderer)
@@ -123,6 +140,148 @@ public sealed class ShaderPreviewPanel : GUIBase
     }
 
     /// <summary>
+    /// Sets the sprite currently feeding gm_BaseTexture. Its frames drive the
+    /// playback toolbar: stepping switches the uploaded frame, the play button
+    /// animates through them at the sprite's sequence speed (same behaviour as
+    /// the sprite inspector preview).
+    /// </summary>
+    public void SetBaseSprite(GMSprite sprite)
+    {
+        if (ReferenceEquals(sprite, m_baseSprite))
+        {
+            return;
+        }
+
+        if (m_playing)
+        {
+            TogglePlayback();
+        }
+        m_baseSprite = sprite;
+        m_displayFrame = 0;
+        m_animHead = 0f;
+        m_playbackControls.SetEnabled(FrameCount > 1);
+        m_playbackControls.SetFrame(0);
+    }
+
+    private int FrameCount
+    {
+        get
+        {
+            var frames = m_baseSprite?.frames;
+            return frames != null ? frames.Count : 0;
+        }
+    }
+
+    private void AdvanceFrame(int step)
+    {
+        int count = FrameCount;
+        if (m_playing || count == 0)
+        {
+            return;
+        }
+
+        m_displayFrame = (m_displayFrame + step + count) % count;
+        ApplyBaseFrame();
+    }
+
+    private void TogglePlayback()
+    {
+        if (!m_playing)
+        {
+            m_playing = true;
+            m_playbackControls.SetPlaying(true);
+            m_registration_PlaybackTick = WindowManager.OnProcess.DoEveryTime(PlaybackTick);
+        }
+        else
+        {
+            m_playing = false;
+            m_playbackControls.SetPlaying(false);
+            m_animHead = 0f;
+            m_displayFrame = 0;
+            m_registration_PlaybackTick?.Remove();
+            m_registration_PlaybackTick = null;
+            ApplyBaseFrame();
+        }
+    }
+
+    private void PlaybackTick(TimeSpan delta)
+    {
+        int count = FrameCount;
+        if (count <= 1)
+        {
+            return;
+        }
+
+        float speed = m_baseSprite.sequence?.actualSpeed ?? 0f;
+        if (speed <= 0f)
+        {
+            speed = 15f;
+        }
+
+        m_animHead += (float)delta.TotalSeconds * speed;
+        if (m_animHead >= count)
+        {
+            m_animHead -= count * (float)Math.Floor(m_animHead / count);
+        }
+
+        int frame = (int)m_animHead % count;
+        if (frame != m_displayFrame)
+        {
+            m_displayFrame = frame;
+            ApplyBaseFrame();
+        }
+    }
+
+    /// <summary>Uploads the selected frame of the base sprite as gm_BaseTexture.
+    /// Frame textures load asynchronously, so while the frame is not ready the
+    /// request stays pending and is retried on every render tick.</summary>
+    private void ApplyBaseFrame()
+    {
+        m_playbackControls.SetFrame(m_displayFrame);
+
+        GMSpriteFrame frame = null;
+        try
+        {
+            var frames = m_baseSprite?.frames;
+            if (frames != null && m_displayFrame >= 0 && m_displayFrame < frames.Count)
+            {
+                frame = frames[m_displayFrame];
+            }
+        }
+        catch
+        {
+            frame = null;
+        }
+
+        if (frame == null)
+        {
+            m_frameUploadPending = false;
+            return;
+        }
+
+        TextureRef texture = null;
+        try
+        {
+            frame.EnsureLoaded();
+            texture = frame.GetCompositeImage()?.GetTexture() as TextureRef;
+        }
+        catch
+        {
+            texture = null;
+        }
+
+        if (texture == null)
+        {
+            m_frameUploadPending = true;
+            return;
+        }
+
+        m_frameUploadPending = false;
+        utils.Logger.Info($"ShaderPreviewPanel base frame {m_displayFrame + 1}/{FrameCount} applied.");
+        SetSamplerTexture("gm_BaseTexture", texture);
+    }
+
+    /// <summary>
     /// The gm_BaseTexture sprite drives the preview's aspect ratio (GameMaker
     /// runs the shader on the drawn sprite's surface), so remember its size.
     /// </summary>
@@ -158,6 +317,7 @@ public sealed class ShaderPreviewPanel : GUIBase
             return;
         }
 
+        List<string> uploaded = null;
         foreach (string name in m_dirtySamplers)
         {
             if (!m_samplerSources.TryGetValue(name, out TextureRef texRef) || texRef == null)
@@ -168,6 +328,8 @@ public sealed class ShaderPreviewPanel : GUIBase
             Texture tex = texRef.GetActualTexture();
             if (tex == null || !tex.IsLoaded || tex.width <= 0 || tex.height <= 0)
             {
+                // Frame textures load asynchronously; keep the flag set so the
+                // next render tick retries once the texture is ready.
                 continue;
             }
 
@@ -180,6 +342,7 @@ public sealed class ShaderPreviewPanel : GUIBase
                 }
 
                 m_renderer.SetSamplerTexture(name, rgba, tex.width, tex.height);
+                (uploaded ??= new List<string>()).Add(name);
             }
             catch (Exception ex)
             {
@@ -187,7 +350,13 @@ public sealed class ShaderPreviewPanel : GUIBase
             }
         }
 
-        m_dirtySamplers.Clear();
+        if (uploaded != null)
+        {
+            foreach (string name in uploaded)
+            {
+                m_dirtySamplers.Remove(name);
+            }
+        }
     }
 
     /// <summary>
@@ -313,6 +482,10 @@ public sealed class ShaderPreviewPanel : GUIBase
 
         try
         {
+            if (m_frameUploadPending)
+            {
+                ApplyBaseFrame();
+            }
             FlushSamplers();
 
             bool gotFrame = m_renderer.ReadFrame(m_frameBytes, m_totalTime);
@@ -592,6 +765,8 @@ public sealed class ShaderPreviewPanel : GUIBase
     public override void Destroy()
     {
         m_disposed = true;
+        m_registration_PlaybackTick?.Remove();
+        m_registration_PlaybackTick = null;
         ReleaseRenderer();
         base.Destroy();
     }
